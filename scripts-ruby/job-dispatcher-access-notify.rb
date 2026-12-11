@@ -126,6 +126,7 @@ def build_discord_embed(eventType, hash)
     }
 
   when 'PortalSession.Rejected'
+    portalSessionId = hash['PORTAL_SESSION_ID'].to_s.empty? ? '-' : hash['PORTAL_SESSION_ID']
     portalPageCode = hash['PORTAL_PAGE_CODE'].to_s.empty? ? '-' : hash['PORTAL_PAGE_CODE']
     userName = hash['USER_NAME'].to_s.empty? ? '-' : hash['USER_NAME']
     orgId = hash['ORG_ID'].to_s.empty? ? '-' : hash['ORG_ID']
@@ -135,6 +136,7 @@ def build_discord_embed(eventType, hash)
       title: 'Portal Session Rejected (Expired)',
       color: 0xED4245,
       description: [
+        "**Session ID**: #{portalSessionId}",
         "**Portal Page**: #{portalPageCode}",
         "**ผู้ใช้**: #{userName}",
         "**Org**: #{orgId}",
@@ -246,6 +248,7 @@ def build_message(eventType, hash, bold)
     ].compact.join("\n")
 
   when 'PortalSession.Rejected'
+    portalSessionId = hash['PORTAL_SESSION_ID'].to_s.empty? ? '-' : hash['PORTAL_SESSION_ID']
     portalPageCode = hash['PORTAL_PAGE_CODE'].to_s.empty? ? '-' : hash['PORTAL_PAGE_CODE']
     userName = hash['USER_NAME'].to_s.empty? ? '-' : hash['USER_NAME']
     orgId = hash['ORG_ID'].to_s.empty? ? '-' : hash['ORG_ID']
@@ -253,6 +256,7 @@ def build_message(eventType, hash, bold)
 
     [
       bold.call('Portal Session Rejected (Expired)'),
+      "#{bold.call('Session ID')}: #{portalSessionId}",
       "#{bold.call('Portal Page')}: #{portalPageCode}",
       "#{bold.call('ผู้ใช้')}: #{userName}",
       "#{bold.call('Org')}: #{orgId}",
