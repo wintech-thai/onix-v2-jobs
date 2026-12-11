@@ -125,6 +125,26 @@ def build_discord_embed(eventType, hash)
       ].compact.join("\n")
     }
 
+  when 'PortalSession.Rejected'
+    portalSessionId = hash['PORTAL_SESSION_ID'].to_s.empty? ? '-' : hash['PORTAL_SESSION_ID']
+    portalPageCode = hash['PORTAL_PAGE_CODE'].to_s.empty? ? '-' : hash['PORTAL_PAGE_CODE']
+    userName = hash['USER_NAME'].to_s.empty? ? '-' : hash['USER_NAME']
+    orgId = hash['ORG_ID'].to_s.empty? ? '-' : hash['ORG_ID']
+    statusReason = hash['STATUS_REASON'].to_s.empty? ? '-' : hash['STATUS_REASON']
+
+    {
+      title: 'Portal Session Rejected (Expired)',
+      color: 0xED4245,
+      description: [
+        "**Session ID**: #{portalSessionId}",
+        "**Portal Page**: #{portalPageCode}",
+        "**ผู้ใช้**: #{userName}",
+        "**Org**: #{orgId}",
+        "**เหตุผล**: #{statusReason}",
+        "**เวลา**: #{now}",
+      ].join("\n")
+    }
+
   else
     { title: eventType.to_s, color: 0x99AAB5, description: '' }
   end
@@ -226,6 +246,23 @@ def build_message(eventType, hash, bold)
       "#{bold.call('โดย')}: #{actionBy}",
       "#{bold.call('เวลา')}: #{now}",
     ].compact.join("\n")
+
+  when 'PortalSession.Rejected'
+    portalSessionId = hash['PORTAL_SESSION_ID'].to_s.empty? ? '-' : hash['PORTAL_SESSION_ID']
+    portalPageCode = hash['PORTAL_PAGE_CODE'].to_s.empty? ? '-' : hash['PORTAL_PAGE_CODE']
+    userName = hash['USER_NAME'].to_s.empty? ? '-' : hash['USER_NAME']
+    orgId = hash['ORG_ID'].to_s.empty? ? '-' : hash['ORG_ID']
+    statusReason = hash['STATUS_REASON'].to_s.empty? ? '-' : hash['STATUS_REASON']
+
+    [
+      bold.call('Portal Session Rejected (Expired)'),
+      "#{bold.call('Session ID')}: #{portalSessionId}",
+      "#{bold.call('Portal Page')}: #{portalPageCode}",
+      "#{bold.call('ผู้ใช้')}: #{userName}",
+      "#{bold.call('Org')}: #{orgId}",
+      "#{bold.call('เหตุผล')}: #{statusReason}",
+      "#{bold.call('เวลา')}: #{now}",
+    ].join("\n")
 
   else
     bold.call(eventType.to_s)
@@ -339,11 +376,12 @@ def notify_channel(channel, eventType, hash, lines, jobId)
   end
 end
 
-# SupportCase.Trigger arrives via JobService#AddJob — the "Jobs" row already exists
-# (status 'Pending', Id present) before this dispatcher ever sees it, same as every
-# other AddJob-sourced event in job-dispatcher-payment-notify.rb, so we drive that
-# same row's status straight through (Submitted -> Running -> Done) via job_message2.
-def process_support_case_job(stream, data, conn)
+# SupportCase.Trigger and PortalSession.Rejected arrive via JobService#AddJob — the
+# "Jobs" row already exists (status 'Pending', Id present) before this dispatcher
+# ever sees it, same as every other AddJob-sourced event in
+# job-dispatcher-payment-notify.rb, so we drive that same row's status straight
+# through (Submitted -> Running -> Done) via job_message2.
+def process_addjob_sourced_job(stream, data, conn)
   lines = []
   jobId = data['Id']
   eventType = data['Type']
@@ -482,15 +520,15 @@ end
 def process_notify_job(stream, data, conn)
   eventType = data['Type']
 
-  if eventType == 'SupportCase.Trigger'
-    process_support_case_job(stream, data, conn)
+  if eventType == 'SupportCase.Trigger' || eventType == 'PortalSession.Rejected'
+    process_addjob_sourced_job(stream, data, conn)
   else
     process_backup_restore_job(stream, data, conn)
   end
 end
 
 KNOWN_JOB_TYPES = %w[
-  Backup.Done Restore.Success Restore.Failed SupportCase.Trigger
+  Backup.Done Restore.Success Restore.Failed SupportCase.Trigger PortalSession.Rejected
 ].freeze
 
 def drain_pending(redis, group_name, consumer_name, streams, conn)
@@ -531,6 +569,7 @@ streams = [
   "JobSubmitted:#{environment}:Restore.Success",
   "JobSubmitted:#{environment}:Restore.Failed",
   "JobSubmitted:#{environment}:SupportCase.Trigger",
+  "JobSubmitted:#{environment}:PortalSession.Rejected",
 ]
 
 puts "INFO : ### job-dispatcher-access-notify starting"
