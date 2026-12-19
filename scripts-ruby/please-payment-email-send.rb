@@ -274,7 +274,7 @@ group_name = 'k8s-job'
 consumer_name = 'k8s-job-dispatcher'
 streams = ["JobSubmitted:#{environment}:PleasePaymentEmailSend"]
 
-puts "INFO : ### please-payment-email.send starting"
+puts "INFO : ### please-payment-email-send starting"
 puts "INFO : ### ENVIRONMENT=[#{environment}]"
 puts "INFO : ### REDIS_HOST=[#{redisHost}]"
 
