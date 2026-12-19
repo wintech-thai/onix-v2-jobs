@@ -145,6 +145,32 @@ def build_discord_embed(eventType, hash)
       ].join("\n")
     }
 
+  when 'TenantRegistration.Event'
+    action = hash['ACTION'] || '-'
+    actionTitle = { 'create' => 'Created', 'update' => 'Updated', 'approve' => 'Approved', 'reject' => 'Rejected' }[action] || action
+    requestId = hash['REQUEST_ID'].to_s.empty? ? '-' : hash['REQUEST_ID']
+    email = hash['EMAIL'].to_s.empty? ? '-' : hash['EMAIL']
+    name = [hash['FIRST_NAME'], hash['LAST_NAME']].compact.reject(&:empty?).join(' ')
+    name = '-' if name.empty?
+    tenantCode = hash['TENANT_CODE'].to_s.empty? ? '-' : hash['TENANT_CODE']
+    status = hash['SR_STATUS'].to_s.empty? ? '-' : hash['SR_STATUS']
+    reason = hash['REASON'].to_s.empty? ? nil : hash['REASON']
+    color = { 'approve' => 0x57F287, 'reject' => 0xED4245 }[action] || 0x5865F2
+
+    {
+      title: "Tenant Registration #{actionTitle}",
+      color: color,
+      description: [
+        "**Ref**: #{requestId}",
+        "**ชื่อ**: #{name}",
+        "**อีเมล**: #{email}",
+        "**Tenant Code**: #{tenantCode}",
+        "**สถานะ**: #{status}",
+        reason ? "**เหตุผล**: #{reason}" : nil,
+        "**เวลา**: #{now}",
+      ].compact.join("\n")
+    }
+
   else
     { title: eventType.to_s, color: 0x99AAB5, description: '' }
   end
@@ -263,6 +289,28 @@ def build_message(eventType, hash, bold)
       "#{bold.call('เหตุผล')}: #{statusReason}",
       "#{bold.call('เวลา')}: #{now}",
     ].join("\n")
+
+  when 'TenantRegistration.Event'
+    action = hash['ACTION'] || '-'
+    actionTitle = { 'create' => 'Created', 'update' => 'Updated', 'approve' => 'Approved', 'reject' => 'Rejected' }[action] || action
+    requestId = hash['REQUEST_ID'].to_s.empty? ? '-' : hash['REQUEST_ID']
+    email = hash['EMAIL'].to_s.empty? ? '-' : hash['EMAIL']
+    name = [hash['FIRST_NAME'], hash['LAST_NAME']].compact.reject(&:empty?).join(' ')
+    name = '-' if name.empty?
+    tenantCode = hash['TENANT_CODE'].to_s.empty? ? '-' : hash['TENANT_CODE']
+    status = hash['SR_STATUS'].to_s.empty? ? '-' : hash['SR_STATUS']
+    reason = hash['REASON'].to_s.empty? ? nil : hash['REASON']
+
+    [
+      bold.call("Tenant Registration #{actionTitle}"),
+      "#{bold.call('Ref')}: #{requestId}",
+      "#{bold.call('ชื่อ')}: #{name}",
+      "#{bold.call('อีเมล')}: #{email}",
+      "#{bold.call('Tenant Code')}: #{tenantCode}",
+      "#{bold.call('สถานะ')}: #{status}",
+      reason ? "#{bold.call('เหตุผล')}: #{reason}" : nil,
+      "#{bold.call('เวลา')}: #{now}",
+    ].compact.join("\n")
 
   else
     bold.call(eventType.to_s)
@@ -517,10 +565,12 @@ def process_backup_restore_job(stream, data, conn)
   update_job_message2(conn, notiJobId, lines)
 end
 
+ADDJOB_SOURCED_TYPES = %w[SupportCase.Trigger PortalSession.Rejected TenantRegistration.Event].freeze
+
 def process_notify_job(stream, data, conn)
   eventType = data['Type']
 
-  if eventType == 'SupportCase.Trigger' || eventType == 'PortalSession.Rejected'
+  if ADDJOB_SOURCED_TYPES.include?(eventType)
     process_addjob_sourced_job(stream, data, conn)
   else
     process_backup_restore_job(stream, data, conn)
@@ -528,7 +578,7 @@ def process_notify_job(stream, data, conn)
 end
 
 KNOWN_JOB_TYPES = %w[
-  Backup.Done Restore.Success Restore.Failed SupportCase.Trigger PortalSession.Rejected
+  Backup.Done Restore.Success Restore.Failed SupportCase.Trigger PortalSession.Rejected TenantRegistration.Event
 ].freeze
 
 def drain_pending(redis, group_name, consumer_name, streams, conn)
@@ -570,6 +620,7 @@ streams = [
   "JobSubmitted:#{environment}:Restore.Failed",
   "JobSubmitted:#{environment}:SupportCase.Trigger",
   "JobSubmitted:#{environment}:PortalSession.Rejected",
+  "JobSubmitted:#{environment}:TenantRegistration.Event",
 ]
 
 puts "INFO : ### job-dispatcher-access-notify starting"
