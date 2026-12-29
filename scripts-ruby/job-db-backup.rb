@@ -258,7 +258,7 @@ def run_backup(policy, conn, redis, adhoc: false, job_id: nil)
 
   begin
     append_log(conn, job_id, "[1/4] Copying #{SCRIPT_FILE} into pod #{PG_POD_NAME}...")
-    ok, code, out = run_shell("kubectl cp #{SCRIPT_FILE} -n #{PG_NAMESPACE} #{PG_POD_NAME}:#{TMP_DIR}/")
+    ok, code, out = run_shell("kubectl cp --retries=3 #{SCRIPT_FILE} -n #{PG_NAMESPACE} #{PG_POD_NAME}:#{TMP_DIR}/")
     raise "kubectl cp script failed (exit #{code}): #{out}" unless ok
 
     append_log(conn, job_id, "[2/4] Running pg_dump inside pod...")
@@ -266,7 +266,8 @@ def run_backup(policy, conn, redis, adhoc: false, job_id: nil)
     raise "pg_dump exec failed (exit #{code}): #{out}" unless ok
 
     append_log(conn, job_id, "[3/4] Copying #{dmp_file_gz} out of pod to #{local_gz}...")
-    ok, code, out = run_shell("kubectl cp -n #{PG_NAMESPACE} #{PG_POD_NAME}:#{TMP_DIR}/#{dmp_file_gz} #{local_gz}")
+    # --retries=3 กัน stream หลุดกลางทาง (unexpected EOF) ที่เคยเจอบน dev
+    ok, code, out = run_shell("kubectl cp --retries=3 -n #{PG_NAMESPACE} #{PG_POD_NAME}:#{TMP_DIR}/#{dmp_file_gz} #{local_gz}")
     raise "kubectl cp backup file failed (exit #{code}): #{out} (#{disk_before})" unless ok
 
     # ลบไฟล์ dump ในฝั่ง pod ทันทีหลัง copy ออกสำเร็จ
