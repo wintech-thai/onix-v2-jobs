@@ -288,7 +288,8 @@ def run_backup(policy, conn, redis, adhoc: false, job_id: nil)
       # default checksum (CRC32 trailer) hangs on GCS's S3-interop for files >~a few MB
       request_checksum_calculation: 'when_required',
     )
-    Timeout.timeout(180) do
+    # upload is throughput-bound, not hung — 180s was too tight for a ~100MB dump on this link
+    Timeout.timeout(600) do
       File.open(local_gz, 'rb') { |f| s3.put_object(bucket: policy['Bucket'], key: remote_key, body: f) }
     end
 
