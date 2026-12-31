@@ -212,6 +212,26 @@ rescue => e
 end
 
 # ── Backup ─────────────────────────────────────────────────────────────────────
+def run_shell(cmd)
+  output = `#{cmd} 2>&1`
+  status = $?
+  [status.success?, status.exitstatus, output.strip]
+end
+
+def tmp_disk_usage(pod_name, namespace)
+  _, _, out = run_shell("kubectl exec -i -n #{namespace} #{pod_name} -- df -h #{TMP_DIR}")
+  out.lines.last&.strip
+rescue
+  nil
+end
+
+def cleanup_stale_dump_files(pod_name, namespace)
+  # ลบไฟล์ dump เก่าที่ค้างใน /tmp (เก่าเกิน 60 นาที) กันสะสมจนเต็ม
+  run_shell("kubectl exec -i -n #{namespace} #{pod_name} -- bash -c \"find #{TMP_DIR} -maxdepth 1 \\( -name '*.sql' -o -name '*.sql.gz' \\) -mmin +60 -delete\"")
+rescue
+  nil
+end
+
 def run_backup(policy, conn, redis, adhoc: false, job_id: nil)
   ts          = Time.now.strftime('%Y%m%d%H%M%S')
   prefix      = policy['FilePrefix']&.strip&.empty? ? 'please-payment' : policy['FilePrefix'].strip
@@ -232,18 +252,26 @@ def run_backup(policy, conn, redis, adhoc: false, job_id: nil)
   start_time = Time.now
   append_log(conn, job_id, "Start time: #{start_time.strftime('%Y-%m-%d %H:%M:%S')}")
 
+  cleanup_stale_dump_files(PG_POD_NAME, PG_NAMESPACE)
+  disk_before = tmp_disk_usage(PG_POD_NAME, PG_NAMESPACE)
+  append_log(conn, job_id, "[tmp disk] #{disk_before}") if disk_before
+
   begin
     append_log(conn, job_id, "[1/4] Copying #{SCRIPT_FILE} into pod #{PG_POD_NAME}...")
-    rc = system("kubectl cp #{SCRIPT_FILE} -n #{PG_NAMESPACE} #{PG_POD_NAME}:#{TMP_DIR}/")
-    raise "kubectl cp script failed (exit #{$?.exitstatus})" unless rc
+    ok, code, out = run_shell("kubectl cp --retries=3 #{SCRIPT_FILE} -n #{PG_NAMESPACE} #{PG_POD_NAME}:#{TMP_DIR}/")
+    raise "kubectl cp script failed (exit #{code}): #{out}" unless ok
 
     append_log(conn, job_id, "[2/4] Running pg_dump inside pod...")
-    rc = system("kubectl exec -i -n #{PG_NAMESPACE} #{PG_POD_NAME} -- bash #{TMP_DIR}/#{SCRIPT_FILE} #{PG_USER} #{dmp_file} #{TMP_DIR} #{PG_PASSWORD}")
-    raise "pg_dump exec failed (exit #{$?.exitstatus})" unless rc
+    ok, code, out = run_shell("kubectl exec -i -n #{PG_NAMESPACE} #{PG_POD_NAME} -- bash #{TMP_DIR}/#{SCRIPT_FILE} #{PG_USER} #{dmp_file} #{TMP_DIR} #{PG_PASSWORD}")
+    raise "pg_dump exec failed (exit #{code}): #{out}" unless ok
 
     append_log(conn, job_id, "[3/4] Copying #{dmp_file_gz} out of pod to #{local_gz}...")
-    rc = system("kubectl cp -n #{PG_NAMESPACE} #{PG_POD_NAME}:#{TMP_DIR}/#{dmp_file_gz} #{local_gz}")
-    raise "kubectl cp backup file failed (exit #{$?.exitstatus})" unless rc
+    # --retries=3 กัน stream หลุดกลางทาง (unexpected EOF) ที่เคยเจอบน dev
+    ok, code, out = run_shell("kubectl cp --retries=3 -n #{PG_NAMESPACE} #{PG_POD_NAME}:#{TMP_DIR}/#{dmp_file_gz} #{local_gz}")
+    raise "kubectl cp backup file failed (exit #{code}): #{out} (#{disk_before})" unless ok
+
+    # ลบไฟล์ dump ในฝั่ง pod ทันทีหลัง copy ออกสำเร็จ
+    run_shell("kubectl exec -i -n #{PG_NAMESPACE} #{PG_POD_NAME} -- rm -f #{TMP_DIR}/#{dmp_file_gz} #{TMP_DIR}/#{dmp_file} #{TMP_DIR}/#{SCRIPT_FILE}")
 
     file_size_bytes = File.size(local_gz) rescue 0
     file_size_mb    = (file_size_bytes / 1024.0 / 1024.0).round(2)
@@ -257,8 +285,11 @@ def run_backup(policy, conn, redis, adhoc: false, job_id: nil)
       force_path_style:  false,
       http_open_timeout: 10,
       http_read_timeout: 60,
+      # default checksum (CRC32 trailer) hangs on GCS's S3-interop for files >~a few MB
+      request_checksum_calculation: 'when_required',
     )
-    Timeout.timeout(180) do
+    # upload is throughput-bound, not hung — 180s was too tight for a ~100MB dump on this link
+    Timeout.timeout(600) do
       File.open(local_gz, 'rb') { |f| s3.put_object(bucket: policy['Bucket'], key: remote_key, body: f) }
     end
 
@@ -298,7 +329,7 @@ def run_backup(policy, conn, redis, adhoc: false, job_id: nil)
     duration = (end_time - start_time).round(1)
     puts "Backup error: #{e.message}"
     finish_job(conn, job_id, false, "Backup failed: #{e.message}")
-    publish_backup_done(redis, job_id, policy, false, dmp_file_gz, e.message)
+    publish_backup_done(redis, job_id, policy, false, dmp_file_gz, e.message, disk_before ? { 'TMP_DISK' => disk_before } : {})
     append_log(conn, job_id, "End time: #{end_time.strftime('%Y-%m-%d %H:%M:%S')}")
     append_log(conn, job_id, "Duration: #{duration}s")
     append_log(conn, job_id, "ERROR: #{e.message}")
